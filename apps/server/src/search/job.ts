@@ -1,3 +1,4 @@
+import { failIngestOnGiveUp } from '../ingest/give-up.ts'
 import type { IngestStore } from '../ingest/store.ts'
 import type { JobQueue } from '../jobs/queue.ts'
 import type { Job } from '../jobs/types.ts'
@@ -51,18 +52,13 @@ export function registerRegister(
   queue.register(REGISTER_JOB, async (job) => {
     const slug = job.target
     deps.ingests.beginStage(slug, 'register')
-    try {
-      await registerPaper(slug, deps)
-      // 全段階が成功したので、ここで初めて検索の対象になる(0004)。
-      // registerPaper の最後は同期処理なので、ここまで監視の処理は割り込めない。
-      //
-      // 走っている間に取り込みが失敗していると、取り込みは失敗のまま残る(#289)。
-      // 論文自体は索引に載っているので、知らせは状態によらず出す。
-      deps.ingests.finish(slug)
-      deps.onRegistered?.(slug)
-    } catch (error) {
-      deps.ingests.fail(slug, error instanceof Error ? error.message : String(error))
-      throw error
-    }
-  })
+    await registerPaper(slug, deps)
+    // 全段階が成功したので、ここで初めて検索の対象になる(0004)。
+    // registerPaper の最後は同期処理なので、ここまで監視の処理は割り込めない。
+    //
+    // 走っている間に取り込みが失敗していると、取り込みは失敗のまま残る(#289)。
+    // 論文自体は索引に載っているので、知らせは状態によらず出す。
+    deps.ingests.finish(slug)
+    deps.onRegistered?.(slug)
+  }, failIngestOnGiveUp(deps.ingests))
 }

@@ -158,6 +158,13 @@ export class JobStore {
     return Number(result.changes)
   }
 
+  hasLive(target: string): boolean {
+    const row = this.#db
+      .prepare(`select 1 from jobs where target = ? and state in ('pending', 'running', 'waitingForQuota') limit 1`)
+      .get(target)
+    return row !== undefined
+  }
+
   get(id: number): Job | null {
     const row = this.#db.prepare('select * from jobs where id = ?').get(id) as Row | undefined
     return row === undefined ? null : toJob(row)
