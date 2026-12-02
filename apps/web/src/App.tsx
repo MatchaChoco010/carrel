@@ -218,9 +218,20 @@ export function App() {
   const waitingIngests = useMemo(() => {
     const started = new Set(ingests.map((ingest) => ingest.sourceUrl))
     return (jobs?.jobs ?? [])
-      .filter((job) => job.kind === 'resolve' && (job.state === 'pending' || job.state === 'running'))
+      .filter(
+        (job) =>
+          job.kind === 'resolve' && (job.state === 'pending' || job.state === 'running' || job.state === 'failed'),
+      )
       .filter((job) => !started.has(job.target) && !ingests.some((i) => i.sourceUrl.startsWith(`${job.target}/`)))
-      .map((job) => ({ id: job.id, target: job.target, createdAt: job.createdAt, running: job.state === 'running' }))
+      .map((job) => ({
+        id: job.id,
+        target: job.target,
+        createdAt: job.createdAt,
+        updatedAt: job.updatedAt,
+        running: job.state === 'running',
+        failed: job.state === 'failed',
+        lastError: job.lastError,
+      }))
   }, [jobs, ingests])
 
   return (

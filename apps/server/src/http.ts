@@ -12,7 +12,7 @@ import { readChat, writeChat, type Chat } from './data/chat.ts'
 import { isImporting, resolvingArxivIds } from './feed/importing.ts'
 import { FEED_PAGE, FeedStore } from './feed/store.ts'
 import { discardIngest, planResume } from './ingest/pipeline.ts'
-import { uploadTarget } from './ingest/job.ts'
+import { RESOLVE_JOB, uploadTarget } from './ingest/job.ts'
 import { stageOriginal } from './ingest/staging.ts'
 import type { IngestRecord, IngestStore } from './ingest/store.ts'
 import type { IngestStage } from './ingest/types.ts'
@@ -267,6 +267,31 @@ export function createApp(deps: AppDeps): Hono {
   })
 
   app.post('/api/jobs/clear', (c) => c.json({ cleared: deps.jobs.clearFinished(), counts: deps.jobs.counts() }))
+
+  /**
+   * あきらめた解決の仕事を、最初の試行から積み直す(#340)。
+   *
+   * 解決より後の段階の仕事は取り込みの記録が持ち主なので、記録の側から続きを積む。
+   */
+  app.post('/api/jobs/:id/retry', (c) => {
+    const job = deps.jobs.get(Number(c.req.param('id')))
+    if (job === null) return c.json({ error: '仕事が見つからない' }, 404)
+    if (job.kind !== RESOLVE_JOB || job.state !== 'failed') {
+      return c.json({ error: 'やり直せるのは、あきらめた解決の仕事だけである' }, 409)
+    }
+    if (deps.jobs.hasLive(job.target)) return c.json({ error: '同じ取り込みの解決がもう積まれている' }, 409)
+    const retried = deps.jobs.retryFailed(job.id)
+    if (retried === null) return c.json({ error: 'この仕事はもう失敗の状態ではない' }, 409)
+    return c.json({ job: retried })
+  })
+
+  /** あきらめた仕事の記録を捨てる(#340)。 */
+  app.delete('/api/jobs/:id', (c) => {
+    const id = Number(c.req.param('id'))
+    if (deps.jobs.get(id) === null) return c.json({ error: '仕事が見つからない' }, 404)
+    if (!deps.jobs.discardFailed(id)) return c.json({ error: '捨てられるのは、あきらめた仕事だけである' }, 409)
+    return c.json({ discarded: id })
+  })
 
   app.post('/api/papers/import', async (c) => {
     let body: unknown

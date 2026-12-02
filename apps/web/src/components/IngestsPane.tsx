@@ -10,10 +10,22 @@ export type IngestsPaneProps = {
    *
    * 記録ができるのは解決が終わって slug が決まってからなので、それまでの数十秒は
    * 押した相手が画面に出ない。積んである解決の仕事をそのまま出す。
+   *
+   * あきらめた解決の仕事も出す(#340)。出さないと、頼んだ論文が何も言わずに消える。
    */
-  waiting: Array<{ id: number; target: string; createdAt: number; running: boolean }>
+  waiting: WaitingResolve[]
   /** 記録を消した後に一覧を読み直す。 */
   onChanged: () => void
+}
+
+type WaitingResolve = {
+  id: number
+  target: string
+  createdAt: number
+  updatedAt: number
+  running: boolean
+  failed: boolean
+  lastError: string | null
 }
 
 const ICON = 14
@@ -70,24 +82,25 @@ function useNow(active: boolean): number {
  * slug は解決が終わるまで決まらないので `未解決` と出し、解決の段階だけが走っている
  * 状態にする。進みの見た目を他と変えないためである。
  */
-function pending(job: { id: number; target: string; createdAt: number; running: boolean }): Ingest {
+function pending(job: WaitingResolve): Ingest {
   return {
     slug: '未解決',
     sourceUrl: job.target,
     stage: 'resolve',
-    status: 'inProgress',
-    title: null,
+    status: job.failed ? 'failed' : 'inProgress',
+    // 失敗した行は、どの論文の取り込みだったかを題の欄に出す(#340)。
+    title: job.failed ? job.target : null,
     // 原本をまだ取っていないので、ページ数は分からない(#328)。
     pages: null,
     startedAt: job.createdAt,
-    updatedAt: job.createdAt,
-    lastError: null,
+    updatedAt: job.failed ? job.updatedAt : job.createdAt,
+    lastError: job.lastError,
     // 解決の仕事が枠を待っているのか走っているのかを、そのまま段階の状態にする(0026)。
     stages: [
       {
         stage: 'resolve',
         queuedAt: job.createdAt,
-        startedAt: job.running ? job.createdAt : null,
+        startedAt: job.running || job.failed ? job.createdAt : null,
         finishedAt: null,
       },
     ],
@@ -120,11 +133,16 @@ export function IngestsPane({ ingests, waiting, onChanged }: IngestsPaneProps) {
    * 解決が済んでいるなら、そこからやり直す必要は無い。どの段階から始めるかはサーバーが
    * 成果物を見て決める。
    */
-  const retry = (slug: string): void => {
+  const retry = (slug: string): void => run(() => api.retryIngest(slug))
+
+  /** 記録になる前に落ちた取り込みを、解決からやり直す・捨てる(#340)。 */
+  const retryResolve = (id: number): void => run(() => api.retryJob(id))
+  const discardResolve = (id: number): void => run(() => api.discardJob(id))
+
+  const run = (action: () => Promise<unknown>): void => {
     setBusy(true)
     setError(null)
-    void api
-      .retryIngest(slug)
+    void action()
       .then(onChanged)
       .catch((error: unknown) => setError(error instanceof Error ? error.message : String(error)))
       .finally(() => setBusy(false))
@@ -158,10 +176,11 @@ export function IngestsPane({ ingests, waiting, onChanged }: IngestsPaneProps) {
   }
 
   // 待っているものを先に置く。押した直後のものが目に入るようにするためである。
-  // 記録になっていない行は slug を持たないので、止めることも捨てることもできない(#329)。
+  // 記録になっていない行は slug を持たないので止められない(#329)。あきらめた解決の仕事だけは、
+  // 仕事の番号で捨てられる(#340)。
   const rows = [
-    ...waiting.map((job) => ({ key: `waiting-${job.id}`, ingest: pending(job), recorded: false })),
-    ...ingests.map((ingest) => ({ key: ingest.slug, ingest, recorded: true })),
+    ...waiting.map((job) => ({ key: `waiting-${job.id}`, ingest: pending(job), recorded: false, jobId: job.id })),
+    ...ingests.map((ingest) => ({ key: ingest.slug, ingest, recorded: true, jobId: null })),
   ]
 
   return (
@@ -175,7 +194,7 @@ export function IngestsPane({ ingests, waiting, onChanged }: IngestsPaneProps) {
           </button>
         </div>
       )}
-      {rows.map(({ key, ingest, recorded }) => {
+      {rows.map(({ key, ingest, recorded, jobId }) => {
         const byStage = new Map(ingest.stages.map((s) => [s.stage, s]))
         const at = STAGES.indexOf(ingest.stage)
         const clock = clockFor(ingest, now)
@@ -189,7 +208,7 @@ export function IngestsPane({ ingests, waiting, onChanged }: IngestsPaneProps) {
               {ingest.pages !== null && <span className="ingest__pages">{ingest.pages} ページ</span>}
               <span className="ingest__total">{duration(total)}</span>
               {/* 失敗した取り込みは、続きからやり直せる(#285)。 */}
-              {ingest.status === 'failed' && (
+              {recorded && ingest.status === 'failed' && (
                 <button
                   type="button"
                   className="ingest__retry"
@@ -201,8 +220,34 @@ export function IngestsPane({ ingests, waiting, onChanged }: IngestsPaneProps) {
                   <RotateCcw size={ICON} aria-hidden />
                 </button>
               )}
+              {/* 記録になる前に落ちた取り込みは、解決からやり直す(#340)。預かった原本は
+                  最初の失敗で置き場から消えているので、手元から入れたものはやり直せない。 */}
+              {jobId !== null && ingest.status === 'failed' && !ingest.sourceUrl.startsWith('upload:') && (
+                <button
+                  type="button"
+                  className="ingest__retry"
+                  onClick={() => retryResolve(jobId)}
+                  disabled={busy}
+                  title="この取り込みを解決からやり直す"
+                  aria-label={`${ingest.sourceUrl} の取り込みをやり直す`}
+                >
+                  <RotateCcw size={ICON} aria-hidden />
+                </button>
+              )}
+              {jobId !== null && ingest.status === 'failed' && (
+                <button
+                  type="button"
+                  className="ingest__discard"
+                  onClick={() => discardResolve(jobId)}
+                  disabled={busy}
+                  title="この取り込みを捨てる"
+                  aria-label={`${ingest.sourceUrl} の取り込みを捨てる`}
+                >
+                  <Trash2 size={ICON} aria-hidden />
+                </button>
+              )}
               {/* 失敗した取り込みは、捨てると半端な成果物も消える(#223)。 */}
-              {ingest.status === 'failed' && (
+              {recorded && ingest.status === 'failed' && (
                 <button
                   type="button"
                   className="ingest__discard"
