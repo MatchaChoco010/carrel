@@ -220,9 +220,8 @@ export function IngestsPane({ ingests, waiting, onChanged }: IngestsPaneProps) {
                   <RotateCcw size={ICON} aria-hidden />
                 </button>
               )}
-              {/* 記録になる前に落ちた取り込みは、解決からやり直す(#340)。預かった原本は
-                  最初の失敗で置き場から消えているので、手元から入れたものはやり直せない。 */}
-              {jobId !== null && ingest.status === 'failed' && !ingest.sourceUrl.startsWith('upload:') && (
+              {/* 記録になる前に落ちた取り込みは、解決からやり直す(#340)。 */}
+              {jobId !== null && ingest.status === 'failed' && (
                 <button
                   type="button"
                   className="ingest__retry"
