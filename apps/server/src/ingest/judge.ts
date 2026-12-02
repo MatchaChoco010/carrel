@@ -8,6 +8,8 @@ export type AskedPaper = {
   title: string
   authors: string[]
   year: number | null
+  /** 解決が arXiv の番号を得ていれば、その番号(#353)。 */
+  arxivId: string | null
 }
 
 /**
@@ -32,6 +34,9 @@ const INSTRUCTIONS = [
   '題や著者が文書の中に出てくることは、同じ論文である根拠にならない。',
   '付随する文書も引用した特許も、題と著者をそのまま含む。中身がその論文の本体かを見る。',
   '題の書き方の揺れ(副題の有無、記号、大文字と小文字)は違いとみなさない。',
+  '書誌の題は arXiv などの登録情報から取ったもので、文書本体の題と食い違うことがある。',
+  '著者が同じで、題の違いが一部の語の差し替えにとどまり、要旨と図が同じ研究を述べていれば、同じ論文とみなす。',
+  '書誌に arXiv の番号があり、文書の欄外に同じ番号が刷られていれば、同じ論文である。',
   'reason は日本語で 1 文。何であったかが分かるように書く。',
   '要求された JSON だけを返す。',
 ].join('\n')
@@ -56,6 +61,7 @@ function describe(asked: AskedPaper): string {
   const lines = [`題: ${asked.title}`]
   if (asked.authors.length > 0) lines.push(`著者: ${asked.authors.join(', ')}`)
   if (asked.year !== null) lines.push(`出版年: ${asked.year}`)
+  if (asked.arxivId !== null) lines.push(`arXiv: ${asked.arxivId}`)
   return lines.join('\n')
 }
 
