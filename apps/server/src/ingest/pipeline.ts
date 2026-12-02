@@ -242,7 +242,7 @@ async function fetchWithRetry(
   // 渡された URL は必ず試す。解決が出版社のページに置き換えてしまうことがあり、
   // そのままだと指されたページを一度も見ないまま失敗する(#243)。
   const tried = [...new Set([...candidates(source), ...(entry === null ? [] : [entry])])]
-  const asked: AskedPaper = { title: source.title, authors: source.authors, year: source.year }
+  const asked: AskedPaper = { title: source.title, authors: source.authors, year: source.year, arxivId: source.arxivId }
   const failures: string[] = []
   const accept = acceptIfAsked(asked, source.kind, deps)
 
