@@ -362,7 +362,8 @@ export const api = {
     if (!response.ok) throw new Error(json.error ?? `送信が ${response.status} を返した`)
     return json
   },
-  feed: () => getJson<{ items: FeedItem[]; unread: number }>('/api/feed'),
+  /** 新しい順に limit 件まで返る。一覧を遡るときに増やす。未読数だけ要るなら 0 を渡す。 */
+  feed: (limit: number) => getJson<{ items: FeedItem[]; unread: number }>(`/api/feed?limit=${limit}`),
   markFeedRead: (arxivIds: string[]) =>
     sendJson<{ read: number; unread: number }>('POST', '/api/feed/read', { arxivIds }),
   clearJobs: () => sendJson<{ cleared: number; counts: Record<JobState, number> }>('POST', '/api/jobs/clear', {}),
