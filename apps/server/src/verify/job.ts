@@ -1,6 +1,7 @@
 import { access, readFile } from 'node:fs/promises'
 import { paperFile, paperOriginalPdf } from '../data/layout.ts'
 import { readPaper, writePaper } from '../data/paper.ts'
+import { failIngestOnGiveUp } from '../ingest/give-up.ts'
 import type { IngestStore } from '../ingest/store.ts'
 import type { JobQueue } from '../jobs/queue.ts'
 import type { Job } from '../jobs/types.ts'
@@ -24,22 +25,17 @@ export function registerVerify(
   queue.register(VERIFY_JOB, async (job, signal) => {
     const slug = job.target
     deps.ingests.beginStage(slug, 'verify')
-    try {
-      // 原本が HTML の論文はページ画像を作れないため、この段階を飛ばす(0004、0022)。
-      // 飛ばすときは、変換の結果をそのまま本文にする。照合が本文を確定させる役目も
-      // 担っているので、飛ばしたままだと本文が空のまま先へ進む。
-      if (!(await exists(paperOriginalPdf(deps.dataDir, slug)))) {
-        await useConvertedBody(deps.dataDir, slug)
-        if (deps.ingests.advance(slug, 'bibliography')) deps.onDone(slug)
-        return
-      }
-      await verifyPaper(slug, deps, signal)
+    // 原本が HTML の論文はページ画像を作れないため、この段階を飛ばす(0004、0022)。
+    // 飛ばすときは、変換の結果をそのまま本文にする。照合が本文を確定させる役目も
+    // 担っているので、飛ばしたままだと本文が空のまま先へ進む。
+    if (!(await exists(paperOriginalPdf(deps.dataDir, slug)))) {
+      await useConvertedBody(deps.dataDir, slug)
       if (deps.ingests.advance(slug, 'bibliography')) deps.onDone(slug)
-    } catch (error) {
-      deps.ingests.fail(slug, error instanceof Error ? error.message : String(error))
-      throw error
+      return
     }
-  })
+    await verifyPaper(slug, deps, signal)
+    if (deps.ingests.advance(slug, 'bibliography')) deps.onDone(slug)
+  }, failIngestOnGiveUp(deps.ingests))
 }
 
 /** 変換の結果を本文にする。照合を飛ばす論文で使う(0022)。 */

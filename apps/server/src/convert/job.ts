@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { paperOriginalHtml, paperOriginalPdf } from '../data/layout.ts'
 import { readPaper } from '../data/paper.ts'
+import { failIngestOnGiveUp } from '../ingest/give-up.ts'
 import type { IngestStore } from '../ingest/store.ts'
 import type { JobQueue } from '../jobs/queue.ts'
 import type { Job } from '../jobs/types.ts'
@@ -80,11 +81,8 @@ export function registerConvert(queue: JobQueue, deps: ConvertDeps): void {
       await storeConversion(deps.dataDir, slug, work, document)
       deps.ingests.advance(slug, 'verify')
       deps.onDone(slug)
-    } catch (error) {
-      deps.ingests.fail(slug, error instanceof Error ? error.message : String(error))
-      throw error
     } finally {
       await rm(work, { recursive: true, force: true })
     }
-  })
+  }, failIngestOnGiveUp(deps.ingests))
 }

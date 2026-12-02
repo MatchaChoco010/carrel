@@ -199,6 +199,59 @@ test('失敗は試行回数を数え、上限で諦める', async () => {
   }
 })
 
+test('あきらめたときだけ、あきらめたことを知らせる(#339)', async () => {
+  const h = makeHarness()
+  try {
+    const queue = new JobQueue(h.store, { retryDelayMs: 0, maxAttempts: 3 })
+    const gaveUp: Array<{ attempts: number; message: string }> = []
+    let runs = 0
+    queue.register(
+      'work',
+      async (job) => {
+        runs += 1
+        // 1 本目は最後まで失敗し、2 本目は 2 回目で成功する。
+        if (job.target === 'x' || runs === 4) throw new Error(`${runs} 回目の失敗`)
+      },
+      { onGiveUp: (job, error) => gaveUp.push({ attempts: job.attempts, message: (error as Error).message }) },
+    )
+    queue.start()
+
+    queue.enqueue({ kind: 'work', target: 'x', resource: 'gpu' })
+    await queue.drain()
+    assert.deepEqual(gaveUp, [{ attempts: 3, message: '3 回目の失敗' }])
+
+    queue.enqueue({ kind: 'work', target: 'y', resource: 'gpu' })
+    await queue.drain()
+    assert.equal(runs, 5)
+    assert.equal(gaveUp.length, 1)
+  } finally {
+    h.close()
+  }
+})
+
+test('待ちか実行中の仕事が残っているかを、対象ごとに引ける(#339)', async () => {
+  const h = makeHarness()
+  try {
+    const g = gate()
+    const queue = new JobQueue(h.store)
+    queue.register('work', g.handler)
+    queue.start()
+
+    queue.enqueue({ kind: 'work', target: '走る', resource: 'gpu' })
+    queue.enqueue({ kind: 'work', target: '待つ', resource: 'gpu' })
+    assert.equal(queue.hasLive('走る'), true)
+    assert.equal(queue.hasLive('待つ'), true)
+    assert.equal(queue.hasLive('無い'), false)
+
+    g.openAll()
+    await queue.drain()
+    assert.equal(queue.hasLive('走る'), false)
+    assert.equal(queue.hasLive('待つ'), false)
+  } finally {
+    h.close()
+  }
+})
+
 test('扱う処理が無い仕事は失敗として残す', async () => {
   const h = makeHarness()
   try {

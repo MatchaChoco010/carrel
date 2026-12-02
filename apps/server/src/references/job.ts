@@ -1,4 +1,5 @@
 import { Stopped } from '../batches.ts'
+import { failIngestOnGiveUp } from '../ingest/give-up.ts'
 import type { IngestStore } from '../ingest/store.ts'
 import type { JobQueue } from '../jobs/queue.ts'
 import type { Job, Priority } from '../jobs/types.ts'
@@ -29,12 +30,7 @@ export function registerReferences(
     if (!inChain) deps.ingests.queueStage(slug, 'references')
     deps.ingests.beginStage(slug, 'references')
 
-    try {
-      await structureReferences(slug, deps)
-    } catch (error) {
-      if (inChain) deps.ingests.fail(slug, error instanceof Error ? error.message : String(error))
-      throw error
-    }
+    await structureReferences(slug, deps)
 
     // この段階は 1 つのターンで終わるので、途中では抜けられない。終わってから見て、
     // 止められていたら次を積まずに抜ける(#329)。
@@ -47,5 +43,5 @@ export function registerReferences(
     // 走っている間に取り込みが失敗していたら、ここで終える(#289)。始まった時点の
     // `inChain` のまま進めると、失敗した記録の上を段階が進む。
     if (deps.ingests.advance(slug, 'register')) deps.onDone(slug)
-  })
+  }, failIngestOnGiveUp(deps.ingests))
 }

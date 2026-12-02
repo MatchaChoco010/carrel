@@ -4,6 +4,7 @@ import {
   MAX_ATTEMPTS,
   type Job,
   type JobHandler,
+  type JobOptions,
   type JobState,
   type NewJob,
   type QuotaGate,
@@ -35,7 +36,7 @@ export type JobQueueOptions = {
 
 export class JobQueue {
   readonly #store: JobStore
-  readonly #handlers = new Map<string, JobHandler>()
+  readonly #handlers = new Map<string, { handler: JobHandler; options: JobOptions }>()
   readonly #concurrency: Record<ResourceClass, number>
   readonly #quota: QuotaGate
   readonly #retryDelayMs: number
@@ -56,8 +57,8 @@ export class JobQueue {
     this.#onChange = options.onChange ?? (() => {})
   }
 
-  register(kind: string, handler: JobHandler): void {
-    this.#handlers.set(kind, handler)
+  register(kind: string, handler: JobHandler, options: JobOptions = {}): void {
+    this.#handlers.set(kind, { handler, options })
   }
 
   list(states?: JobState[]): Job[] {
@@ -169,9 +170,14 @@ export class JobQueue {
     }, delay)
   }
 
+  /** その対象の仕事が、待ちか実行中に残っているか。 */
+  hasLive(target: string): boolean {
+    return this.#store.hasLive(target)
+  }
+
   #run(job: Job): void {
-    const handler = this.#handlers.get(job.kind)
-    if (handler === undefined) {
+    const registered = this.#handlers.get(job.kind)
+    if (registered === undefined) {
       const failed = this.#store.setState(job.id, 'failed', `${job.kind} を扱う処理が登録されていない`)
       if (failed !== null) this.#onChange(failed)
       return
@@ -182,7 +188,7 @@ export class JobQueue {
 
     const stop = new AbortController()
 
-    const task = handler(job, stop.signal)
+    const task = registered.handler(job, stop.signal)
       .then(() => {
         // 止めた仕事は、抜け方が投げるか返すかによらず記録ごと消す(#329)。
         if (stop.signal.aborted) {
@@ -207,6 +213,13 @@ export class JobQueue {
         }
         const failed = this.#store.recordFailure(job.id, message, this.#retryDelayMs, this.#maxAttempts)
         if (failed !== null) this.#onChange(failed)
+        if (failed?.state === 'failed') {
+          try {
+            registered.options.onGiveUp?.(failed, error)
+          } catch (hookError) {
+            console.error(`あきらめた仕事の後始末に失敗した (${job.kind} ${job.target})`, hookError)
+          }
+        }
       })
       .finally(() => {
         this.#inFlight.delete(task)
