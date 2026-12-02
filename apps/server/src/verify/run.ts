@@ -9,6 +9,7 @@ import { ASSETS_DIR_NAME, paperBlocksFile } from '../convert/store.ts'
 import { paperFile, paperOriginalPdf, paperPagesDir } from '../data/layout.ts'
 import { readPaper, writePaper } from '../data/paper.ts'
 import { needsFocus, textGap } from './diff.ts'
+import { repairLatexEscapes } from './escapes.ts'
 import { buildPageWork, type PageWork } from './pages.ts'
 import {
   buildVerifyPrompt,
@@ -54,7 +55,14 @@ export function parsePageResult(text: string): VerifyPageResult | null {
         return typeof change['kind'] === 'string' && typeof change['reason'] === 'string'
       })
     : []
-  return { markdown: value['markdown'], changes }
+  return {
+    markdown: repairLatexEscapes(value['markdown']),
+    changes: changes.map((change) => ({
+      ...change,
+      before: typeof change.before === 'string' ? repairLatexEscapes(change.before) : change.before,
+      after: typeof change.after === 'string' ? repairLatexEscapes(change.after) : change.after,
+    })),
+  }
 }
 
 /**
