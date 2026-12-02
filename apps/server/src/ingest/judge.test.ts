@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { CodexClient } from '../codex/client.ts'
-import { judgeOriginal } from './judge.ts'
+import { judgeOriginal, type AskedPaper } from './judge.ts'
 
 const ASKED = {
   title: 'Ray Tracing Massive Amounts of Animated Geometry',
   authors: ['Holger Gruen', 'Carsten Benthin'],
   year: 2026,
+  arxivId: null,
 }
 
 /** turn/start に対して決められた JSON を返す、最小の代役。渡した入力も控える。 */
@@ -46,9 +47,9 @@ function fakeCodex(finalText: string): { client: CodexClient; inputs: unknown[] 
   return { client: client as unknown as CodexClient, inputs }
 }
 
-function judge(answer: string, head = { kind: 'text' as const, text: '本文の先頭' }) {
+function judge(answer: string, head = { kind: 'text' as const, text: '本文の先頭' }, asked: AskedPaper = ASKED) {
   const fake = fakeCodex(answer)
-  return { run: judgeOriginal(head, ASKED, { codex: fake.client, model: 'test' }), inputs: fake.inputs }
+  return { run: judgeOriginal(head, asked, { codex: fake.client, model: 'test' }), inputs: fake.inputs }
 }
 
 test('同じ論文だと返れば、受け取ってよいと判じる(0025)', async () => {
@@ -83,6 +84,16 @@ test('頼んだ論文の書誌を問い合わせに載せる(0025)', async () =>
   assert.match(text, /Ray Tracing Massive Amounts of Animated Geometry/)
   assert.match(text, /Holger Gruen/)
   assert.match(text, /2026/)
+})
+
+test('arXiv の番号を得ていれば、問い合わせに載せる(#353)', async () => {
+  const withId = judge('{"same":true,"kind":"same","reason":""}', undefined, { ...ASKED, arxivId: '2611.08665' })
+  await withId.run
+  assert.match(JSON.stringify(withId.inputs), /arXiv: 2611\.08665/)
+
+  const without = judge('{"same":true,"kind":"same","reason":""}')
+  await without.run
+  assert.doesNotMatch(JSON.stringify(without.inputs), /arXiv:/)
 })
 
 test('文字層が無いときは、ページの画像を渡す(0025)', async () => {
