@@ -14,7 +14,7 @@ import {
 const RESOURCES: ResourceClass[] = ['gpu', 'codex', 'network']
 
 /**
- * 済んだ仕事を一覧に残す量。
+ * 成功した仕事を一覧に残す量。
  *
  * 一覧は「いま何が動いていて、直前に何が終わったか」を見る場所である。取り込み 1 本が
  * 5 つの仕事になるので、直近 50 件で 10 本ぶんが残る。それより古いものは、1 日を過ぎたら
@@ -168,6 +168,24 @@ export class JobQueue {
       this.#quotaTimer = null
       this.onQuotaChanged()
     }, delay)
+  }
+
+  get(id: number): Job | null {
+    return this.#store.get(id)
+  }
+
+  /** あきらめた仕事を、最初の試行から積み直す(#340)。失敗していなければ null。 */
+  retryFailed(id: number): Job | null {
+    const job = this.#store.retryFailed(id)
+    if (job === null) return null
+    this.#onChange(job)
+    this.pump()
+    return job
+  }
+
+  /** あきらめた仕事の記録を捨てる(#340)。 */
+  discardFailed(id: number): boolean {
+    return this.#store.dropFailed(id)
   }
 
   /** その対象の仕事が、待ちか実行中に残っているか。 */

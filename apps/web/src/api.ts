@@ -367,6 +367,10 @@ export const api = {
   markFeedRead: (arxivIds: string[]) =>
     sendJson<{ read: number; unread: number }>('POST', '/api/feed/read', { arxivIds }),
   clearJobs: () => sendJson<{ cleared: number; counts: Record<JobState, number> }>('POST', '/api/jobs/clear', {}),
+  /** あきらめた解決の仕事を、最初の試行から積み直す(#340)。 */
+  retryJob: (id: number) => sendJson<{ job: Job }>('POST', `/api/jobs/${id}/retry`, {}),
+  /** あきらめた仕事の記録を捨てる(#340)。 */
+  discardJob: (id: number) => sendJson<{ discarded: number }>('DELETE', `/api/jobs/${id}`, {}),
   refreshFeed: () => sendJson<{ queued: boolean }>('POST', '/api/feed/refresh', {}),
   /** limit を渡すと、その件数まで返る。一覧の続きを読むときに増やす(#222)。 */
   search: (query: string, filter: SearchFilter = {}, limit?: number) =>

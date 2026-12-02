@@ -198,16 +198,18 @@ export class JobStore {
   }
 
   /**
-   * 済んだ仕事を捨てる。一覧が無限に伸びないようにする。
+   * 成功した仕事のうち、古くて一覧に要らないものを捨てる。一覧が無限に伸びないようにする。
    *
    * 直近の `keep` 件は残す。それより古いものは、済んでから `maxAgeMs` を過ぎたら捨てる。
+   *
+   * 失敗した仕事は捨てない(#340)。あきらめた解決の仕事は、取り込みの記録ができる前に
+   * 落ちた取り込みの唯一の記録で、消すと頼んだ論文が何も言わずに消える。
    */
-  /** 終わった仕事(成功と失敗)のうち、古くて一覧に要らないものを捨てる。 */
   pruneFinished(keep: number, maxAgeMs: number, now = Date.now()): number {
     const result = this.#db
       .prepare(
-        `delete from jobs where state in ('done', 'failed') and updated_at < ? and id not in (
-           select id from jobs where state in ('done', 'failed') order by id desc limit ?
+        `delete from jobs where state = 'done' and updated_at < ? and id not in (
+           select id from jobs where state = 'done' order by id desc limit ?
          )`,
       )
       .run(now - maxAgeMs, keep)
@@ -218,6 +220,25 @@ export class JobStore {
   clearFinished(): number {
     const result = this.#db.prepare(`delete from jobs where state in ('done', 'failed')`).run()
     return Number(result.changes)
+  }
+
+  /** 失敗した仕事を、待ちに戻して試行の回数を数え直す(#340)。失敗していなければ null。 */
+  retryFailed(id: number): Job | null {
+    const now = this.#now()
+    const row = this.#db
+      .prepare(
+        `update jobs set state = 'pending', attempts = 0, available_at = ?, updated_at = ?, last_error = null
+         where id = ? and state = 'failed'
+         returning *`,
+      )
+      .get(now, now, id) as Row | undefined
+    return row === undefined ? null : toJob(row)
+  }
+
+  /** 失敗した仕事の記録を消す(#340)。消したら true。 */
+  dropFailed(id: number): boolean {
+    const result = this.#db.prepare(`delete from jobs where id = ? and state = 'failed'`).run(id)
+    return Number(result.changes) > 0
   }
 
   /** 仕事の記録を消す。止めた仕事に使う(#329)。 */
