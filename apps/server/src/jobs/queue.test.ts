@@ -275,6 +275,54 @@ test('ほかに動く仕事が無くても、再試行の待ちが明けたら�
   }
 })
 
+test('キューを止めた後に終わった仕事は、結果を書かずに実行中のまま残す(#345)', async () => {
+  const h = makeHarness()
+  try {
+    const waiters: Array<() => void> = []
+    const queue = new JobQueue(h.store)
+    queue.register('work', async (job) => {
+      await new Promise<void>((resolve) => waiters.push(resolve))
+      if (job.target === '落ちる') throw new Error('止める途中で落ちた')
+    })
+    queue.start()
+    const done = queue.enqueue({ kind: 'work', target: '終わる', resource: 'gpu' })
+    const failed = queue.enqueue({ kind: 'work', target: '落ちる', resource: 'network' })
+
+    queue.stop()
+    waiters.splice(0).forEach((resolve) => resolve())
+    await queue.drain()
+
+    assert.equal(h.store.get(done.id)?.state, 'running')
+    assert.equal(h.store.get(failed.id)?.state, 'running')
+    assert.equal(h.store.get(failed.id)?.attempts, 0)
+  } finally {
+    h.close()
+  }
+})
+
+test('DB を閉じた後に仕事が終わっても、キューは落ちない(#345)', async () => {
+  const h = makeHarness()
+  let closed = false
+  try {
+    const waiters: Array<() => void> = []
+    const queue = new JobQueue(h.store)
+    queue.register('work', async () => {
+      await new Promise<void>((resolve) => waiters.push(resolve))
+      throw new Error('止める途中で落ちた')
+    })
+    queue.start()
+    queue.enqueue({ kind: 'work', target: 'x', resource: 'gpu' })
+
+    queue.stop()
+    h.close()
+    closed = true
+    waiters.splice(0).forEach((resolve) => resolve())
+    await assert.doesNotReject(queue.drain())
+  } finally {
+    if (!closed) h.close()
+  }
+})
+
 test('扱う処理が無い仕事は失敗として残す', async () => {
   const h = makeHarness()
   try {
