@@ -10,7 +10,7 @@ import { ChatSessions, type ChatState } from './chat/session.ts'
 import type { CodexModel } from './codex/models.ts'
 import { readChat, writeChat, type Chat } from './data/chat.ts'
 import { isImporting, resolvingArxivIds } from './feed/importing.ts'
-import { FeedStore } from './feed/store.ts'
+import { FEED_PAGE, FeedStore } from './feed/store.ts'
 import { discardIngest, planResume } from './ingest/pipeline.ts'
 import { uploadTarget } from './ingest/job.ts'
 import { stageOriginal } from './ingest/staging.ts'
@@ -487,7 +487,8 @@ export function createApp(deps: AppDeps): Hono {
   app.get('/api/feed', (c) => {
     // 押した論文がすぐ実行中に見えるようにする(#295)。記録になる前の解決も数える。
     const resolving = resolvingArxivIds(deps.jobs.list(['pending', 'running']))
-    const items = deps.feed.list().map((item) => ({
+    const limit = Number(c.req.query('limit'))
+    const items = deps.feed.list(Number.isInteger(limit) && limit >= 0 ? limit : FEED_PAGE).map((item) => ({
       ...item,
       importing: isImporting(item.arxivId, deps.ingests.byArxivId(item.arxivId), resolving),
     }))

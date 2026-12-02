@@ -1277,6 +1277,10 @@ body {
   gap: 12px;
 }
 
+.feed__tail {
+  height: 120px;
+}
+
 .feed-item {
   background: var(--surface-raised);
   border: 1px solid var(--border);
