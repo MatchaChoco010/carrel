@@ -29,6 +29,9 @@ function toItem(row: Row): FeedItem {
   }
 }
 
+/** 画面が一度に読む件数の既定値。 */
+export const FEED_PAGE = 100
+
 export class FeedStore {
   readonly #db: DatabaseSync
   readonly #now: () => number
@@ -67,10 +70,15 @@ export class FeedStore {
     return added
   }
 
-  /** 新しい投稿から順に返す。 */
-  list(limit = 200): FeedItem[] {
+  /**
+   * 新しい投稿から順に `limit` 件を返す。
+   *
+   * 画面は件数を増やして読み直すことで遡る。投稿日時が同じ項目もあるので識別子でも並べ、
+   * 読み直すたびに境目の項目が入れ替わらないようにする。
+   */
+  list(limit: number): FeedItem[] {
     const rows = this.#db
-      .prepare('select * from feed_items order by published_at desc limit ?')
+      .prepare('select * from feed_items order by published_at desc, arxiv_id desc limit ?')
       .all(limit) as Row[]
     return rows.map(toItem)
   }

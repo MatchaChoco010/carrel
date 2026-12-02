@@ -67,7 +67,7 @@ test('取った項目が未読で入り、次の起点が最も新しい投稿�
     assert.equal(h.feed.unreadCount(), 2)
     assert.equal(h.feed.cursor('cs.GR'), Date.parse('2026-07-29T10:00:00Z'))
     assert.deepEqual(
-      h.feed.list().map((i) => i.title),
+      h.feed.list(10).map((i) => i.title),
       ['新しいほう', '古いほう'],
     )
   } finally {
@@ -135,7 +135,7 @@ test('バージョンが上がっただけの再投稿は新着にしない', as
     const again = await pollFeed(options)
 
     assert.equal(again[0]?.added, 0)
-    assert.equal(h.feed.list().length, 1)
+    assert.equal(h.feed.list(10).length, 1)
   } finally {
     h.close()
   }

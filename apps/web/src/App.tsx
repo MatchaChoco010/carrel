@@ -109,7 +109,7 @@ export function App() {
       .then((r) => setIngests(r.ingests))
       .catch(() => setIngests([]))
     void api
-      .feed()
+      .feed(0)
       .then((r) => setUnread(r.unread))
       .catch(() => setUnread(0))
     void api

@@ -23,6 +23,9 @@ export type FeedPaneProps = {
 
 const ICON = 15
 
+/** 一覧を 1 度に読む件数。末尾まで送るたびにこの分だけ増やす。 */
+const PAGE = 100
+
 function day(at: number): string {
   const d = new Date(at)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -33,19 +36,27 @@ export function FeedPane({ lang, onLangChange, visible, revision, onUnread, onCh
   const [error, setError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [importing, setImporting] = useState<string | null>(null)
+  /** いま求めている件数。一覧の末尾まで送るたびに増える。 */
+  const [limit, setLimit] = useState(PAGE)
+  const tail = useRef<HTMLDivElement>(null)
   // 既読にした識別子。同じ項目を何度も既読にしにいかないため。
   const marked = useRef(new Set<string>())
+  // 最後に出した要求の番号。仕事の動きでの読み直しと続きの読み込みが重なったとき、
+  // 先に出した少ない件数の返事が後から届いて一覧を縮めないようにする。
+  const latest = useRef(0)
 
   const load = useCallback(() => {
+    const request = ++latest.current
     void api
-      .feed()
+      .feed(limit)
       .then((r) => {
+        if (request !== latest.current) return
         setItems(r.items)
         onUnread(r.unread)
         setError(null)
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-  }, [onUnread])
+  }, [limit, onUnread])
 
   // 隠れている間は読み直さない。おもてに戻ったときに読み直して、離れていた間の新着を出す。
   useEffect(() => {
@@ -83,6 +94,22 @@ export function FeedPane({ lang, onLangChange, visible, revision, onUnread, onCh
     for (const id of unread) marked.current.add(id)
     void api.markFeedRead(unread).then((r) => onUnread(r.unread))
   }, [items, visible, onUnread])
+
+  /**
+   * 一覧の末尾が見えたら続きを求める。
+   *
+   * 画面に出た項目しか既読にならないので、遡れないと古い未読が残り続ける。
+   * 返った件数が求めた件数に満たなければ、それ以上は無い。
+   */
+  useEffect(() => {
+    const node = tail.current
+    if (node === null || !visible || items.length < limit) return
+    const watcher = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setLimit((previous) => previous + PAGE)
+    })
+    watcher.observe(node)
+    return () => watcher.disconnect()
+  }, [items.length, limit, visible])
 
   const refresh = (): void => {
     setRefreshing(true)
@@ -160,6 +187,8 @@ export function FeedPane({ lang, onLangChange, visible, revision, onUnread, onCh
             </article>
           )
         })}
+        {/* 末尾の見張り。ここが見えたら続きを読む。 */}
+        <div ref={tail} className="feed__tail" aria-hidden />
       </div>
     </div>
   )
