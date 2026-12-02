@@ -12,9 +12,9 @@ import { readChat, writeChat, type Chat } from './data/chat.ts'
 import { isImporting, resolvingArxivIds } from './feed/importing.ts'
 import { FEED_PAGE, FeedStore } from './feed/store.ts'
 import { discardIngest, planResume } from './ingest/pipeline.ts'
-import { uploadTarget } from './ingest/job.ts'
+import { RESOLVE_JOB, uploadTarget } from './ingest/job.ts'
 import { stageOriginal } from './ingest/staging.ts'
-import type { IngestStore } from './ingest/store.ts'
+import type { IngestRecord, IngestStore } from './ingest/store.ts'
 import type { IngestStage } from './ingest/types.ts'
 import type { JobQueue } from './jobs/queue.ts'
 import type { Job } from './jobs/types.ts'
@@ -91,6 +91,21 @@ const IMAGE_TYPES: Record<string, string> = {
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.gif': 'image/gif',
+}
+
+const STILL_RETRYING = 'この取り込みの仕事がまだ自動でやり直されている。終わるまで待つこと'
+
+/**
+ * 取り込みの仕事が、待ちか実行中に残っているか(#339)。
+ *
+ * 残っているうちに続きを積むと、同じ論文の段階が二重に走る。解決の仕事は slug が
+ * 決まる前に積まれるので、入り口の URL も見る。
+ */
+function hasLiveJobs(jobs: JobQueue, record: IngestRecord): boolean {
+  const targets = [record.slug, record.sourceUrl]
+  // 手元から入れた取り込みの記録は、解決の仕事の対象の後ろにファイル名を付けて持つ。
+  if (record.sourceUrl.startsWith('upload:')) targets.push(record.sourceUrl.split('/')[0] ?? record.sourceUrl)
+  return targets.some((target) => jobs.hasLive(target))
 }
 
 function isSafeAssetName(name: string): boolean {
@@ -253,6 +268,31 @@ export function createApp(deps: AppDeps): Hono {
 
   app.post('/api/jobs/clear', (c) => c.json({ cleared: deps.jobs.clearFinished(), counts: deps.jobs.counts() }))
 
+  /**
+   * あきらめた解決の仕事を、最初の試行から積み直す(#340)。
+   *
+   * 解決より後の段階の仕事は取り込みの記録が持ち主なので、記録の側から続きを積む。
+   */
+  app.post('/api/jobs/:id/retry', (c) => {
+    const job = deps.jobs.get(Number(c.req.param('id')))
+    if (job === null) return c.json({ error: '仕事が見つからない' }, 404)
+    if (job.kind !== RESOLVE_JOB || job.state !== 'failed') {
+      return c.json({ error: 'やり直せるのは、あきらめた解決の仕事だけである' }, 409)
+    }
+    if (deps.jobs.hasLive(job.target)) return c.json({ error: '同じ取り込みの解決がもう積まれている' }, 409)
+    const retried = deps.jobs.retryFailed(job.id)
+    if (retried === null) return c.json({ error: 'この仕事はもう失敗の状態ではない' }, 409)
+    return c.json({ job: retried })
+  })
+
+  /** あきらめた仕事の記録を捨てる(#340)。 */
+  app.delete('/api/jobs/:id', (c) => {
+    const id = Number(c.req.param('id'))
+    if (deps.jobs.get(id) === null) return c.json({ error: '仕事が見つからない' }, 404)
+    if (!deps.jobs.discardFailed(id)) return c.json({ error: '捨てられるのは、あきらめた仕事だけである' }, 409)
+    return c.json({ discarded: id })
+  })
+
   app.post('/api/papers/import', async (c) => {
     let body: unknown
     try {
@@ -276,6 +316,7 @@ export function createApp(deps: AppDeps): Hono {
     if (known !== null) {
       const record = deps.ingests.get(known.slug)
       if (record !== null) {
+        if (hasLiveJobs(deps.jobs, record)) return c.json({ error: STILL_RETRYING }, 409)
         const plan = await planResume(deps.dataDir, record)
         if (plan.kind === 'unavailable') return c.json({ error: plan.reason }, 409)
         if (plan.kind === 'continue') {
@@ -539,6 +580,7 @@ export function createApp(deps: AppDeps): Hono {
     const record = deps.ingests.get(slug)
     if (record === null) return c.json({ error: `取り込みの記録が見つからない: ${slug}` }, 404)
     if (record.status === 'inProgress') return c.json({ error: 'この取り込みはいま走っている' }, 409)
+    if (hasLiveJobs(deps.jobs, record)) return c.json({ error: STILL_RETRYING }, 409)
 
     const plan = await planResume(deps.dataDir, record)
     if (plan.kind === 'unavailable') return c.json({ error: plan.reason }, 409)

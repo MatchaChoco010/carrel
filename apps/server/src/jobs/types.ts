@@ -52,6 +52,16 @@ export type NewJob = {
  */
 export type JobHandler = (job: Job, signal: AbortSignal) => Promise<void>
 
+export type JobOptions = {
+  /**
+   * 最後の試行も失敗して、キューがその仕事をあきらめたときに呼ぶ(#339)。
+   *
+   * 途中の失敗では呼ばない。まだ自動でやり直すので、失敗として扱うと二重にやり直される。
+   * 止められた仕事でも呼ばない。
+   */
+  onGiveUp?: (job: Job, error: unknown) => void
+}
+
 /** 枠が尽きているかどうかを、キューへ伝える口。 */
 export type QuotaGate = {
   blocked: () => boolean

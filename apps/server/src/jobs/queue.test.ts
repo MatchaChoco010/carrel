@@ -199,6 +199,59 @@ test('失敗は試行回数を数え、上限で諦める', async () => {
   }
 })
 
+test('あきらめたときだけ、あきらめたことを知らせる(#339)', async () => {
+  const h = makeHarness()
+  try {
+    const queue = new JobQueue(h.store, { retryDelayMs: 0, maxAttempts: 3 })
+    const gaveUp: Array<{ attempts: number; message: string }> = []
+    let runs = 0
+    queue.register(
+      'work',
+      async (job) => {
+        runs += 1
+        // 1 本目は最後まで失敗し、2 本目は 2 回目で成功する。
+        if (job.target === 'x' || runs === 4) throw new Error(`${runs} 回目の失敗`)
+      },
+      { onGiveUp: (job, error) => gaveUp.push({ attempts: job.attempts, message: (error as Error).message }) },
+    )
+    queue.start()
+
+    queue.enqueue({ kind: 'work', target: 'x', resource: 'gpu' })
+    await queue.drain()
+    assert.deepEqual(gaveUp, [{ attempts: 3, message: '3 回目の失敗' }])
+
+    queue.enqueue({ kind: 'work', target: 'y', resource: 'gpu' })
+    await queue.drain()
+    assert.equal(runs, 5)
+    assert.equal(gaveUp.length, 1)
+  } finally {
+    h.close()
+  }
+})
+
+test('待ちか実行中の仕事が残っているかを、対象ごとに引ける(#339)', async () => {
+  const h = makeHarness()
+  try {
+    const g = gate()
+    const queue = new JobQueue(h.store)
+    queue.register('work', g.handler)
+    queue.start()
+
+    queue.enqueue({ kind: 'work', target: '走る', resource: 'gpu' })
+    queue.enqueue({ kind: 'work', target: '待つ', resource: 'gpu' })
+    assert.equal(queue.hasLive('走る'), true)
+    assert.equal(queue.hasLive('待つ'), true)
+    assert.equal(queue.hasLive('無い'), false)
+
+    g.openAll()
+    await queue.drain()
+    assert.equal(queue.hasLive('走る'), false)
+    assert.equal(queue.hasLive('待つ'), false)
+  } finally {
+    h.close()
+  }
+})
+
 test('扱う処理が無い仕事は失敗として残す', async () => {
   const h = makeHarness()
   try {
@@ -285,7 +338,7 @@ test('新しい仕事は、時間が経っていなければ捨てない', async
   }
 })
 
-test('失敗した古い仕事も捨てる', async () => {
+test('失敗した仕事は、古くなっても自動では捨てない(#340)', async () => {
   const h = makeHarness()
   try {
     const queue = new JobQueue(h.store, { maxAttempts: 1 })
@@ -297,8 +350,58 @@ test('失敗した古い仕事も捨てる', async () => {
     await queue.drain()
 
     assert.equal(h.store.counts().failed, 3)
-    assert.equal(h.store.pruneFinished(1, 0, Date.now() + 1000), 2)
-    assert.equal(h.store.counts().failed, 1)
+    assert.equal(h.store.pruneFinished(1, 0, Date.now() + 1000), 0)
+    assert.equal(h.store.counts().failed, 3)
+  } finally {
+    h.close()
+  }
+})
+
+test('あきらめた仕事を、最初の試行から積み直せる(#340)', async () => {
+  const h = makeHarness()
+  try {
+    const queue = new JobQueue(h.store, { retryDelayMs: 0, maxAttempts: 2 })
+    let fail = true
+    queue.register('resolve', async () => {
+      if (fail) throw new Error('上限に当たった')
+    })
+    queue.start()
+    const job = queue.enqueue({ kind: 'resolve', target: 'https://example.com/a', resource: 'codex' })
+    await queue.drain()
+    assert.equal(h.store.get(job.id)?.state, 'failed')
+
+    // 走っている仕事や済んだ仕事は積み直さない。
+    const done = queue.enqueue({ kind: 'resolve', target: 'https://example.com/b', resource: 'codex' })
+    fail = false
+    await queue.drain()
+    assert.equal(queue.retryFailed(done.id), null)
+
+    const retried = queue.retryFailed(job.id)
+    assert.equal(retried?.attempts, 0)
+    assert.equal(retried?.lastError, null)
+    await queue.drain()
+    assert.equal(h.store.get(job.id)?.state, 'done')
+  } finally {
+    h.close()
+  }
+})
+
+test('あきらめた仕事の記録だけを捨てられる(#340)', async () => {
+  const h = makeHarness()
+  try {
+    const queue = new JobQueue(h.store, { maxAttempts: 1 })
+    queue.register('resolve', async (job) => {
+      if (job.target === '落ちる') throw new Error('落ちた')
+    })
+    queue.start()
+    const failed = queue.enqueue({ kind: 'resolve', target: '落ちる', resource: 'codex' })
+    const done = queue.enqueue({ kind: 'resolve', target: '通る', resource: 'codex' })
+    await queue.drain()
+
+    assert.equal(queue.discardFailed(done.id), false)
+    assert.equal(queue.discardFailed(failed.id), true)
+    assert.equal(h.store.get(failed.id), null)
+    assert.equal(h.store.get(done.id)?.state, 'done')
   } finally {
     h.close()
   }
