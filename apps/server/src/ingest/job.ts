@@ -18,6 +18,11 @@ export function uploadTarget(id: string): string {
   return `${UPLOAD_PREFIX}${id}`
 }
 
+/** 手元から預かった原本を指す仕事の対象なら、その原本の識別子を返す。 */
+export function uploadIdOf(target: string): string | null {
+  return target.startsWith(UPLOAD_PREFIX) ? target.slice(UPLOAD_PREFIX.length) : null
+}
+
 export type ResolveDeps = {
   dataDir: string
   /** 預かった原本の置き場を持つディレクトリ(0021)。 */
@@ -96,22 +101,23 @@ export function registerResolve(queue: JobQueue, deps: ResolveDeps): void {
  *
  * 取り込みが始まらなかったときも、預かった原本を置き場に残さない(0021)。取り込みが
  * 始まったときは、取得の段階がコレクションへ移した時点で置き場から無くなっている。
+ *
+ * 失敗したときは残す。やり直しで使う(#344)。あきらめた仕事を捨てたときと、起動時の
+ * 掃除で消える。
  */
 async function resolveUpload(id: string, deps: ResolveDeps, acceptedAt: number): Promise<IngestResult> {
   const staged = await readStaged(deps.stateDir, id)
   if (staged === null) throw new Error(`預かった原本が見つからない: ${id}`)
 
-  try {
-    return await ingestFromUpload(staged, {
-      dataDir: deps.dataDir,
-      index: deps.index,
-      ingests: deps.ingests,
-      codex: deps.codex,
-      model: deps.model(),
-      head: deps.head,
-      acceptedAt,
-    })
-  } finally {
-    await removeStaged(deps.stateDir, id)
-  }
+  const result = await ingestFromUpload(staged, {
+    dataDir: deps.dataDir,
+    index: deps.index,
+    ingests: deps.ingests,
+    codex: deps.codex,
+    model: deps.model(),
+    head: deps.head,
+    acceptedAt,
+  })
+  await removeStaged(deps.stateDir, id)
+  return result
 }

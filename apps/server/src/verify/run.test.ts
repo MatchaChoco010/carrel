@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { restoreImages } from './run.ts'
+import { parsePageResult, restoreImages } from './run.ts'
 
 test('照合が落とした図の参照を戻す', () => {
   const before = '本文\n\n![](assets/page-1-Figure-2.jpeg)\n\n![](assets/page-1-Figure-3.jpeg)'
@@ -26,4 +26,12 @@ test('落ちた分だけを戻す', () => {
 
 test('図の無いページは素通しする', () => {
   assert.equal(restoreImages('本文だけ', '直した本文  '), '直した本文  ')
+})
+
+test('応答の JSON でエスケープとして読まれた数式のコマンドを戻す(#347)', () => {
+  // バックスラッシュが 1 つだけなので、JSON としては `\b` と `\t` のエスケープになる。
+  const text = '{"markdown":"$\\boldsymbol{x}$ と $\\textbf{J}$","changes":[{"kind":"characters","source":"pageImage","before":"x","after":"$\\boldsymbol{x}$","reason":"r"}]}'
+  const result = parsePageResult(text)
+  assert.equal(result?.markdown, '$\\boldsymbol{x}$ と $\\textbf{J}$')
+  assert.equal(result?.changes[0]?.after, '$\\boldsymbol{x}$')
 })

@@ -21,3 +21,8 @@ test('空の入力は空になる', () => {
   assert.equal(segment(''), '')
   assert.equal(segment('   \n  '), '')
 })
+
+test('制御文字を含んでいても落ちずに割る(#346)', () => {
+  assert.equal(segment('意図されたメタルネス $\u0000mu$ と呼ぶ'), segment('意図されたメタルネス $ mu$ と呼ぶ'))
+  assert.equal(segment('a\u0008b\u001bc'), 'a b c')
+})

@@ -12,8 +12,8 @@ import { readChat, writeChat, type Chat } from './data/chat.ts'
 import { isImporting, resolvingArxivIds } from './feed/importing.ts'
 import { FEED_PAGE, FeedStore } from './feed/store.ts'
 import { discardIngest, planResume } from './ingest/pipeline.ts'
-import { RESOLVE_JOB, uploadTarget } from './ingest/job.ts'
-import { stageOriginal } from './ingest/staging.ts'
+import { RESOLVE_JOB, uploadIdOf, uploadTarget } from './ingest/job.ts'
+import { removeStaged, stageOriginal } from './ingest/staging.ts'
 import type { IngestRecord, IngestStore } from './ingest/store.ts'
 import type { IngestStage } from './ingest/types.ts'
 import type { JobQueue } from './jobs/queue.ts'
@@ -285,11 +285,14 @@ export function createApp(deps: AppDeps): Hono {
     return c.json({ job: retried })
   })
 
-  /** あきらめた仕事の記録を捨てる(#340)。 */
-  app.delete('/api/jobs/:id', (c) => {
+  /** あきらめた仕事の記録を捨てる(#340)。手元から預かった原本も捨てる(#344)。 */
+  app.delete('/api/jobs/:id', async (c) => {
     const id = Number(c.req.param('id'))
-    if (deps.jobs.get(id) === null) return c.json({ error: '仕事が見つからない' }, 404)
+    const job = deps.jobs.get(id)
+    if (job === null) return c.json({ error: '仕事が見つからない' }, 404)
     if (!deps.jobs.discardFailed(id)) return c.json({ error: '捨てられるのは、あきらめた仕事だけである' }, 409)
+    const uploadId = job.kind === RESOLVE_JOB ? uploadIdOf(job.target) : null
+    if (uploadId !== null) await removeStaged(deps.stateDir, uploadId)
     return c.json({ discarded: id })
   })
 

@@ -45,9 +45,17 @@ export async function buildSegmenter(): Promise<Segmenter> {
 /** 1 度に渡す長さの上限。長い文字列をそのまま渡すと解析が重くなる。 */
 const CHUNK_LINES = 40
 
+/**
+ * 改行とタブ以外の制御文字。
+ *
+ * kuromoji 0.1.2 は NUL を含む文字列を渡すと辞書の引き当てで落ちる(#346)。
+ * 制御文字は検索の語にならないので、空白に置き換えてから渡す。
+ */
+const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
+
 function segmentWith(tokenizer: Tokenizer, text: string): string {
   const words: string[] = []
-  const lines = text.split('\n')
+  const lines = text.replace(CONTROL_CHARS, ' ').split('\n')
   for (let at = 0; at < lines.length; at += CHUNK_LINES) {
     const part = lines.slice(at, at + CHUNK_LINES).join('\n').trim()
     if (part.length === 0) continue

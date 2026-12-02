@@ -252,6 +252,77 @@ test('待ちか実行中の仕事が残っているかを、対象ごとに引�
   }
 })
 
+test('ほかに動く仕事が無くても、再試行の待ちが明けたら走る(#343)', async () => {
+  const h = makeHarness()
+  try {
+    const queue = new JobQueue(h.store, { retryDelayMs: 50 })
+    let runs = 0
+    queue.register('work', async () => {
+      runs += 1
+      if (runs === 1) throw new Error('1 回目は落ちる')
+    })
+    queue.start()
+    const job = queue.enqueue({ kind: 'work', target: 'x', resource: 'gpu' })
+    await queue.drain()
+    assert.equal(h.store.get(job.id)?.state, 'pending')
+
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    await queue.drain()
+    assert.equal(runs, 2)
+    assert.equal(h.store.get(job.id)?.state, 'done')
+  } finally {
+    h.close()
+  }
+})
+
+test('キューを止めた後に終わった仕事は、結果を書かずに実行中のまま残す(#345)', async () => {
+  const h = makeHarness()
+  try {
+    const waiters: Array<() => void> = []
+    const queue = new JobQueue(h.store)
+    queue.register('work', async (job) => {
+      await new Promise<void>((resolve) => waiters.push(resolve))
+      if (job.target === '落ちる') throw new Error('止める途中で落ちた')
+    })
+    queue.start()
+    const done = queue.enqueue({ kind: 'work', target: '終わる', resource: 'gpu' })
+    const failed = queue.enqueue({ kind: 'work', target: '落ちる', resource: 'network' })
+
+    queue.stop()
+    waiters.splice(0).forEach((resolve) => resolve())
+    await queue.drain()
+
+    assert.equal(h.store.get(done.id)?.state, 'running')
+    assert.equal(h.store.get(failed.id)?.state, 'running')
+    assert.equal(h.store.get(failed.id)?.attempts, 0)
+  } finally {
+    h.close()
+  }
+})
+
+test('DB を閉じた後に仕事が終わっても、キューは落ちない(#345)', async () => {
+  const h = makeHarness()
+  let closed = false
+  try {
+    const waiters: Array<() => void> = []
+    const queue = new JobQueue(h.store)
+    queue.register('work', async () => {
+      await new Promise<void>((resolve) => waiters.push(resolve))
+      throw new Error('止める途中で落ちた')
+    })
+    queue.start()
+    queue.enqueue({ kind: 'work', target: 'x', resource: 'gpu' })
+
+    queue.stop()
+    h.close()
+    closed = true
+    waiters.splice(0).forEach((resolve) => resolve())
+    await assert.doesNotReject(queue.drain())
+  } finally {
+    if (!closed) h.close()
+  }
+})
+
 test('扱う処理が無い仕事は失敗として残す', async () => {
   const h = makeHarness()
   try {
