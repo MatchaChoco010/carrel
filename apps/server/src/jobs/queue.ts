@@ -240,6 +240,9 @@ export class JobQueue {
 
     const task = registered.handler(job, stop.signal)
       .then(() => {
+        // キューを止めた後に終わった仕事は、結果を書かない(#345)。終了処理が DB を
+        // 閉じた後なので、書くと落ちる。記録は実行中のまま残り、次の起動で待ちへ戻る。
+        if (!this.#started) return
         // 止めた仕事は、抜け方が投げるか返すかによらず記録ごと消す(#329)。
         if (stop.signal.aborted) {
           this.#store.drop(job.id)
@@ -250,6 +253,7 @@ export class JobQueue {
         this.#store.pruneFinished(KEEP_FINISHED, FINISHED_MAX_AGE_MS)
       })
       .catch((error: unknown) => {
+        if (!this.#started) return
         // 止めた仕事は失敗ではない。やり直しにも一覧にも残さない(#329)。
         if (stop.signal.aborted) {
           this.#store.drop(job.id)
