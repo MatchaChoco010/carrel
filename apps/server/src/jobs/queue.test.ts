@@ -252,6 +252,29 @@ test('待ちか実行中の仕事が残っているかを、対象ごとに引�
   }
 })
 
+test('ほかに動く仕事が無くても、再試行の待ちが明けたら走る(#343)', async () => {
+  const h = makeHarness()
+  try {
+    const queue = new JobQueue(h.store, { retryDelayMs: 50 })
+    let runs = 0
+    queue.register('work', async () => {
+      runs += 1
+      if (runs === 1) throw new Error('1 回目は落ちる')
+    })
+    queue.start()
+    const job = queue.enqueue({ kind: 'work', target: 'x', resource: 'gpu' })
+    await queue.drain()
+    assert.equal(h.store.get(job.id)?.state, 'pending')
+
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    await queue.drain()
+    assert.equal(runs, 2)
+    assert.equal(h.store.get(job.id)?.state, 'done')
+  } finally {
+    h.close()
+  }
+})
+
 test('扱う処理が無い仕事は失敗として残す', async () => {
   const h = makeHarness()
   try {

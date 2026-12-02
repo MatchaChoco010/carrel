@@ -84,6 +84,14 @@ export class JobStore {
     return row === undefined ? null : toJob(row)
   }
 
+  /** 再試行の待ちが明けていない仕事のうち、最も早く明ける時刻(#343)。無ければ null。 */
+  nextAvailableAt(): number | null {
+    const row = this.#db
+      .prepare(`select min(available_at) as at from jobs where state = 'pending' and available_at > ?`)
+      .get(this.#now()) as { at: number | null }
+    return row.at
+  }
+
   runningCount(resource: ResourceClass): number {
     const row = this.#db
       .prepare(`select count(*) as n from jobs where resource = ? and state = 'running'`)

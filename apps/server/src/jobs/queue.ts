@@ -44,6 +44,9 @@ export class JobQueue {
   readonly #onChange: (job: Job) => void
   #started = false
   #quotaTimer: NodeJS.Timeout | null = null
+  /** 再試行の待ちが明ける時刻に選び直すための時計(#343)。 */
+  #wakeTimer: NodeJS.Timeout | null = null
+  #wakeAt = Number.POSITIVE_INFINITY
   #inFlight = new Set<Promise<void>>()
   /** 走っている仕事を止めるための合図と、その仕事が片付くまで(#329)。 */
   #running = new Map<number, { stop: AbortController; settled: Promise<void> }>()
@@ -87,6 +90,7 @@ export class JobQueue {
       clearTimeout(this.#quotaTimer)
       this.#quotaTimer = null
     }
+    this.#clearWake()
   }
 
   enqueue(job: NewJob): Job {
@@ -157,6 +161,34 @@ export class JobQueue {
         this.#run(job)
       }
     }
+
+    this.#scheduleWake()
+  }
+
+  /**
+   * 再試行の待ちが明ける時刻に、もう一度選び直す(#343)。
+   *
+   * 選び直すのは仕事が積まれたときと終わったときだけなので、ほかに動く仕事が無いと、
+   * 待ちが明けた仕事を誰も拾わない。
+   */
+  #scheduleWake(): void {
+    const at = this.#store.nextAvailableAt()
+    if (at === null || at >= this.#wakeAt) return
+    this.#clearWake()
+    this.#wakeAt = at
+    this.#wakeTimer = setTimeout(() => {
+      this.#wakeTimer = null
+      this.#wakeAt = Number.POSITIVE_INFINITY
+      this.pump()
+    }, Math.max(0, at - Date.now()))
+    // 待ちだけが残っているときに、試験や終了処理のプロセスを生かし続けない。
+    this.#wakeTimer.unref()
+  }
+
+  #clearWake(): void {
+    if (this.#wakeTimer !== null) clearTimeout(this.#wakeTimer)
+    this.#wakeTimer = null
+    this.#wakeAt = Number.POSITIVE_INFINITY
   }
 
   #scheduleQuotaRecheck(): void {
