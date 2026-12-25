@@ -56,12 +56,13 @@ test('写して分けるときにも道具を渡す(#313)', async () => {
   const { client, sent } = recorder()
   await forkThread(client, 'th_1', 'turn_3', MCP_URL)
 
-  // 元を unarchive してから fork し、fork した先は archive する(#335)。
+  // 元を unarchive してから fork し、元と fork した先を archive する(#335、#357)。
   assert.deepEqual(
     sent.map((s) => s.method),
-    ['thread/unarchive', 'thread/fork', 'thread/archive'],
+    ['thread/unarchive', 'thread/fork', 'thread/archive', 'thread/archive'],
   )
-  assert.deepEqual(sent[2]?.params, { threadId: 'th_2' })
+  assert.deepEqual(sent[2]?.params, { threadId: 'th_1' })
+  assert.deepEqual(sent[3]?.params, { threadId: 'th_2' })
   const params = sent[1]?.params as {
     threadId: string
     lastTurnId: string
@@ -70,6 +71,44 @@ test('写して分けるときにも道具を渡す(#313)', async () => {
   assert.equal(params.threadId, 'th_1')
   assert.equal(params.lastTurnId, 'turn_3')
   assert.equal(params.config?.mcp_servers?.['carrel']?.url, MCP_URL)
+})
+
+test('archive されていなかった元は、fork の後も archive しない(#357)', async () => {
+  const sent: Array<{ method: string; params: unknown }> = []
+  const client = {
+    async request(method: string, params?: unknown) {
+      sent.push({ method, params })
+      if (method === 'thread/unarchive') throw new Error('no archived rollout found')
+      if (method === 'thread/fork') return { thread: { id: 'th_2' } }
+      return {}
+    },
+  } as unknown as CodexClient
+  await forkThread(client, 'th_1', 'turn_3', MCP_URL)
+  assert.deepEqual(
+    sent.map((s) => s.method),
+    ['thread/unarchive', 'thread/fork', 'thread/archive'],
+  )
+  assert.deepEqual(sent[2]?.params, { threadId: 'th_2' })
+})
+
+test('fork に失敗しても、戻した元は archive し直す(#357)', async () => {
+  const sent: Array<{ method: string; params: unknown }> = []
+  const client = {
+    async request(method: string, params?: unknown) {
+      sent.push({ method, params })
+      if (method === 'thread/fork') throw new Error('fork できない')
+      return {}
+    },
+  } as unknown as CodexClient
+  await assert.rejects(() => forkThread(client, 'th_1', 'turn_3', MCP_URL), /fork できない/)
+  assert.deepEqual(
+    sent.map((s) => [s.method, (s.params as { threadId?: string }).threadId]),
+    [
+      ['thread/unarchive', 'th_1'],
+      ['thread/fork', 'th_1'],
+      ['thread/archive', 'th_1'],
+    ],
+  )
 })
 
 /** ターンの通知を順に流す代役。`turn/completed` の中身を差し替えられる。 */
@@ -135,7 +174,7 @@ test('理由が添えられていなくても、Codex の問題だと分かる(#
   )
 })
 
-test('使い捨てのスレッドは、仕事が終わったら消す(#333)', async () => {
+test('使い捨てのスレッドは、仕事が終わったら購読を外す(#333)', async () => {
   const { client, sent } = recorder()
   const got = await withWorkThread(client, { instructions: '指示', model: 'gpt-5.4-mini' }, async (threadId) => {
     assert.equal(threadId, 'th_1')
@@ -145,19 +184,26 @@ test('使い捨てのスレッドは、仕事が終わったら消す(#333)', as
   assert.equal(got, 'できた')
   assert.deepEqual(
     sent.map((s) => s.method),
-    ['thread/start', 'thread/delete'],
+    ['thread/start', 'thread/unsubscribe'],
   )
   assert.deepEqual(sent[1]?.params, { threadId: 'th_1' })
 })
 
-test('使い捨てのスレッドは ephemeral にしない。ephemeral だと消せない(#333)', async () => {
+test('使い捨てのスレッドは ephemeral にして、履歴に残さない', async () => {
   const { client, sent } = recorder()
   await withWorkThread(client, { instructions: '指示', model: 'gpt-5.4-mini' }, async () => undefined)
   const params = sent[0]?.params as { ephemeral?: boolean }
-  assert.equal(params.ephemeral, undefined)
+  assert.equal(params.ephemeral, true)
 })
 
-test('仕事が失敗しても消してから投げる(#333)', async () => {
+test('会話スレッドは ephemeral にしない', async () => {
+  const { client, sent } = recorder()
+  await startConversationThread(client, { dataDir: '/data', model: 'gpt-5.6-sol', mcpUrl: MCP_URL })
+  const params = sent[0]?.params as { ephemeral?: boolean }
+  assert.notEqual(params.ephemeral, true)
+})
+
+test('仕事が失敗しても購読を外してから投げる(#333)', async () => {
   const { client, sent } = recorder()
   await assert.rejects(
     () =>
@@ -166,16 +212,16 @@ test('仕事が失敗しても消してから投げる(#333)', async () => {
       }),
     /形の違う応答/,
   )
-  assert.equal(sent[1]?.method, 'thread/delete')
+  assert.equal(sent[1]?.method, 'thread/unsubscribe')
 })
 
-test('消せなくても仕事の結果は返す(#333)', async () => {
+test('購読を外せなくても仕事の結果は返す(#333)', async () => {
   const sent: string[] = []
   const client = {
     async request(method: string) {
       sent.push(method)
       if (method === 'thread/start') return { threadId: 'th_1' }
-      throw new Error('app-server が起動していない')
+      throw new Error('応答が無い')
     },
   } as unknown as CodexClient
   const warn = console.warn
@@ -187,8 +233,33 @@ test('消せなくても仕事の結果は返す(#333)', async () => {
   } finally {
     console.warn = warn
   }
-  assert.deepEqual(sent, ['thread/start', 'thread/delete'])
-  assert.match(warned[0] ?? '', /消せなかった/)
+  assert.deepEqual(sent, ['thread/start', 'thread/unsubscribe'])
+  assert.match(warned[0] ?? '', /購読を外せなかった/)
+})
+
+test('app-server が止まった後は、購読を外しに行かず警告もしない', async () => {
+  const sent: string[] = []
+  const client = {
+    running: true,
+    async request(method: string) {
+      sent.push(method)
+      return { threadId: 'th_1' }
+    },
+  }
+  const warn = console.warn
+  const warned: string[] = []
+  console.warn = (message: string) => warned.push(message)
+  try {
+    const got = await withWorkThread(client as unknown as CodexClient, { instructions: '指示', model: 'gpt-5.4-mini' }, async () => {
+      client.running = false
+      return 'できた'
+    })
+    assert.equal(got, 'できた')
+  } finally {
+    console.warn = warn
+  }
+  assert.deepEqual(sent, ['thread/start'])
+  assert.deepEqual(warned, [])
 })
 
 test('残っているかは thread/read で確かめ、読み込まない(#335)', async () => {
