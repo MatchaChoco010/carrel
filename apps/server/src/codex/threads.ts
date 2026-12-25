@@ -94,10 +94,12 @@ export type WorkThreadOptions = {
 }
 
 /**
- * 使い捨てのスレッドを立て、`run` が終わったら消す(#333)。
+ * 使い捨てのスレッドを立て、`run` が終わったら購読を外す。
  *
- * 消さないと、スレッドは app-server に読み込まれたまま残り、Codex がスレッドごとに
- * 立てる MCP サーバーの子プロセスも生き続ける。
+ * スレッドは購読者が残っている限り app-server に読み込まれたままで、MCP サーバーの
+ * 子プロセスも生き続ける(#333)。購読を外すと、app-server は 60 秒の猶予の後に
+ * スレッドを降ろす。`run` はターンを待ち終えてから返すこと。走っているターンの購読を
+ * 外すと、ターンは裏で走り続け、その通知はもう届かない。
  */
 export async function withWorkThread<T>(
   client: CodexClient,
@@ -108,19 +110,20 @@ export async function withWorkThread<T>(
   try {
     return await run(threadId)
   } finally {
-    await deleteThread(client, threadId)
+    await releaseThread(client, threadId)
   }
 }
 
 /**
- * 消せなくても仕事の結果は変えない。app-server が落ちた後に来ることがあり、そのときは
- * スレッドも既に無い。
+ * 外せなくても仕事の結果は変えない。app-server が止まった後に来ることがあり、そのときは
+ * スレッドも一緒に消えている。ephemeral なので何も残らない。
  */
-async function deleteThread(client: CodexClient, threadId: string): Promise<void> {
+async function releaseThread(client: CodexClient, threadId: string): Promise<void> {
+  if (client.running === false) return
   try {
-    await client.request(METHODS.threadDelete, { threadId })
+    await client.request(METHODS.threadUnsubscribe, { threadId })
   } catch (error) {
-    console.warn(`スレッドを消せなかった(${threadId}): ${error instanceof Error ? error.message : String(error)}`)
+    console.warn(`スレッドの購読を外せなかった(${threadId}): ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
@@ -165,7 +168,8 @@ export async function unarchiveThread(client: CodexClient, threadId: string): Pr
 /**
  * 1 つのジョブに対応する使い捨てのスレッド。指示と道具を最小にする。
  *
- * ephemeral にはしない。ephemeral なスレッドは `thread/delete` で消せない(#333)。
+ * ephemeral にして、Codex の履歴に残さない。残すと ChatGPT Desktop の最近の項目に並ぶ。
+ * 保存して後で `thread/delete` で消す方式では、消す前に app-server が止まると残る。
  */
 async function startWorkThread(client: CodexClient, options: WorkThreadOptions): Promise<string> {
   const params: ThreadStartParams = {
@@ -173,6 +177,7 @@ async function startWorkThread(client: CodexClient, options: WorkThreadOptions):
     sandbox: 'read-only',
     model: options.model,
     baseInstructions: options.instructions,
+    ephemeral: true,
   }
   if (options.webSearch === true) params.config = { tools: { web_search: {} } }
   if (options.approvalPolicy !== undefined) params.approvalPolicy = options.approvalPolicy
