@@ -36,6 +36,7 @@ export const METHODS = {
   threadArchive: 'thread/archive',
   threadUnarchive: 'thread/unarchive',
   threadDelete: 'thread/delete',
+  threadUnsubscribe: 'thread/unsubscribe',
   turnStart: 'turn/start',
   turnInterrupt: 'turn/interrupt',
   turnSteer: 'turn/steer',
