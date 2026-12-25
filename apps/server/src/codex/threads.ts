@@ -160,9 +160,13 @@ export async function archiveThread(client: CodexClient, threadId: string): Prom
  * archive したスレッドは resume も fork もできないので、その前に unarchive する(#335)。
  *
  * archive していないスレッドには失敗するが、そのまま resume や fork に進んでよいので握る。
+ * archive されていて戻したときだけ true を返す。
  */
-export async function unarchiveThread(client: CodexClient, threadId: string): Promise<void> {
-  await client.request(METHODS.threadUnarchive, { threadId }).catch(() => undefined)
+export async function unarchiveThread(client: CodexClient, threadId: string): Promise<boolean> {
+  return await client.request(METHODS.threadUnarchive, { threadId }).then(
+    () => true,
+    () => false,
+  )
 }
 
 /**

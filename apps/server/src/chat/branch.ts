@@ -131,13 +131,19 @@ export async function forkThread(
   lastTurn: string,
   mcpUrl: string,
 ): Promise<string> {
-  await unarchiveThread(codex, threadId)
-  const result = (await codex.request(METHODS.threadFork, {
-    threadId,
-    lastTurnId: lastTurn,
-    config: mcpConfig(mcpUrl),
-  })) as {
-    thread?: { id?: unknown }
+  const parked = await unarchiveThread(codex, threadId)
+  let result: { thread?: { id?: unknown } }
+  try {
+    result = (await codex.request(METHODS.threadFork, {
+      threadId,
+      lastTurnId: lastTurn,
+      config: mcpConfig(mcpUrl),
+    })) as { thread?: { id?: unknown } }
+  } finally {
+    // 戻した元は archive し直す。取り消しでは元をもう使わないので、戻したままだと
+    // Codex の履歴に残り続ける(#357)。archive されていなかった元は、ターンが走って
+    // いる最中かもしれない。archive すると読み込みが解かれるので触らない。
+    if (parked) await archiveThread(codex, threadId)
   }
   const id = result.thread?.id
   if (typeof id !== 'string') throw new Error('thread/fork がスレッドを返さなかった')
