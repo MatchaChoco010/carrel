@@ -56,12 +56,13 @@ test('写して分けるときにも道具を渡す(#313)', async () => {
   const { client, sent } = recorder()
   await forkThread(client, 'th_1', 'turn_3', MCP_URL)
 
-  // 元を unarchive してから fork し、fork した先は archive する(#335)。
+  // 元を unarchive してから fork し、元と fork した先を archive する(#335、#357)。
   assert.deepEqual(
     sent.map((s) => s.method),
-    ['thread/unarchive', 'thread/fork', 'thread/archive'],
+    ['thread/unarchive', 'thread/fork', 'thread/archive', 'thread/archive'],
   )
-  assert.deepEqual(sent[2]?.params, { threadId: 'th_2' })
+  assert.deepEqual(sent[2]?.params, { threadId: 'th_1' })
+  assert.deepEqual(sent[3]?.params, { threadId: 'th_2' })
   const params = sent[1]?.params as {
     threadId: string
     lastTurnId: string
@@ -70,6 +71,44 @@ test('写して分けるときにも道具を渡す(#313)', async () => {
   assert.equal(params.threadId, 'th_1')
   assert.equal(params.lastTurnId, 'turn_3')
   assert.equal(params.config?.mcp_servers?.['carrel']?.url, MCP_URL)
+})
+
+test('archive されていなかった元は、fork の後も archive しない(#357)', async () => {
+  const sent: Array<{ method: string; params: unknown }> = []
+  const client = {
+    async request(method: string, params?: unknown) {
+      sent.push({ method, params })
+      if (method === 'thread/unarchive') throw new Error('no archived rollout found')
+      if (method === 'thread/fork') return { thread: { id: 'th_2' } }
+      return {}
+    },
+  } as unknown as CodexClient
+  await forkThread(client, 'th_1', 'turn_3', MCP_URL)
+  assert.deepEqual(
+    sent.map((s) => s.method),
+    ['thread/unarchive', 'thread/fork', 'thread/archive'],
+  )
+  assert.deepEqual(sent[2]?.params, { threadId: 'th_2' })
+})
+
+test('fork に失敗しても、戻した元は archive し直す(#357)', async () => {
+  const sent: Array<{ method: string; params: unknown }> = []
+  const client = {
+    async request(method: string, params?: unknown) {
+      sent.push({ method, params })
+      if (method === 'thread/fork') throw new Error('fork できない')
+      return {}
+    },
+  } as unknown as CodexClient
+  await assert.rejects(() => forkThread(client, 'th_1', 'turn_3', MCP_URL), /fork できない/)
+  assert.deepEqual(
+    sent.map((s) => [s.method, (s.params as { threadId?: string }).threadId]),
+    [
+      ['thread/unarchive', 'th_1'],
+      ['thread/fork', 'th_1'],
+      ['thread/archive', 'th_1'],
+    ],
+  )
 })
 
 /** ターンの通知を順に流す代役。`turn/completed` の中身を差し替えられる。 */
